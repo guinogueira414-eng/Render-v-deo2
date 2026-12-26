@@ -1,0 +1,60 @@
+name: Render video
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare project
+        run: |
+          unzip -q project.zip -d studio
+          cd studio
+          npm ci
+          npx remotion browser ensure
+      - name: Render part
+        working-directory: studio
+        run: |
+          START=$(( ${{ matrix.part }} * 196 ))
+          END=$(( START + 195 ))
+          if [ $END -gt 3132 ]; then END=3132; fi
+          NAME=$(printf "part%02d.mp4" ${{ matrix.part }})
+          for i in 1 2 3; do
+            npx remotion render src/index.ts Final out/$NAME --props=projects/liars/final.json --frames=$START-$END --muted --gl=swangle --crf=16 --concurrency=1 --timeout=180000 && exit 0
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: studio/out/*.mp4
+
+  join:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - name: Join parts and add audio
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          unzip -q project.zip public/audio/liars_mix.wav
+          for f in parts/part*.mp4; do echo "file '$PWD/$f'" >> list.txt; done
+          ffmpeg -f concat -safe 0 -i list.txt -i public/audio/liars_mix.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k rain_liars.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-final
+          path: rain_liars.mp4
